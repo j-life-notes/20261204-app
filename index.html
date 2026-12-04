@@ -1,0 +1,150 @@
+﻿<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>番茄鐘</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #f5ede5; color: #38221e; font: 1rem system-ui, sans-serif; }
+main { width: min(100%, 440px); padding: clamp(20px, 6vw, 40px); text-align: center; background: #fffaf5; border: 1px solid #e4d1c3; border-radius: 28px; box-shadow: 0 20px 60px #50291a15; }
+h1 { margin: 0 0 24px; }
+.controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+button { font: inherit; font-weight: 600; color: inherit; background: #f7eae0; border: 1px solid transparent; padding: 10px 16px; border-radius: 12px; cursor: pointer; }
+button[aria-pressed="true"], #toggle { color: white; background: #a33428; }
+button:focus-visible { outline: 3px solid #38221e; outline-offset: 3px; }
+#time { margin: 20px 0; font-size: clamp(3rem, 13vw, 5rem); font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.15; }
+progress { display: block; width: 100%; margin: 0 0 24px; accent-color: #a33428; }
+#status { min-height: 1.5em; margin: 16px 0 0; }
+.settings { margin-top: 20px; display: flex; flex-wrap: wrap; justify-content: center; align-items: end; gap: 8px; }
+.settings label { display: grid; gap: 4px; text-align: left; font-size: 0.875rem; }
+.settings input { width: 8rem; padding: 9px; font: inherit; color: inherit; border: 1px solid #b78f7e; border-radius: 8px; }
+.hourglass { width: min(9rem, 75%); height: 10rem; margin: 24px auto 0; border-block: 8px solid #63382e; border-radius: 6px; }
+.hourglass-glass { position: relative; height: 100%; margin-inline: 7px; isolation: isolate; background: #dfb4a4; clip-path: polygon(0 0, 100% 0, 93% 16%, 82% 28%, 56% 50%, 82% 72%, 93% 84%, 100% 100%, 0 100%, 7% 84%, 18% 72%, 44% 50%, 18% 28%, 7% 16%); }
+.hourglass-glass::before { content: ""; position: absolute; inset: 0 3px; z-index: -1; background: linear-gradient(90deg, #fae2d7, #fff5ef 45%, #fae2d7); clip-path: inherit; }
+.sand { position: absolute; inset-inline: 0; background: linear-gradient(90deg, #cc7550, #e8a36a 52%, #cc7550); transition: height 180ms linear; }
+.sand-upper { bottom: 50%; height: calc((100% - var(--sand-progress, 0%)) / 2); }
+.sand-lower { bottom: 0; height: calc(var(--sand-progress, 0%) / 2); }
+@media (prefers-reduced-motion: reduce) { .sand { transition: none; } }
+</style>
+<main>
+  <h1>番茄鐘</h1>
+  <div class="controls" role="group" aria-label="計時模式">
+    <button id="focus" aria-pressed="true">專注 25 分鐘</button>
+    <button id="break" aria-pressed="false">休息 5 分鐘</button>
+  </div>
+  <div class="hourglass" aria-hidden="true">
+    <div class="hourglass-glass" id="hourglass-glass">
+      <span class="sand sand-upper"></span>
+      <span class="sand sand-lower"></span>
+    </div>
+  </div>
+  <div id="time" role="timer">25:00</div>
+  <progress id="progress" max="1" value="0" aria-label="計時進度"></progress>
+  <div class="controls">
+    <button id="toggle">開始</button>
+    <button id="reset">重設</button>
+  </div>
+  <p id="status" role="status">準備專注</p>
+  <form id="time-settings" class="settings" aria-label="自訂時間">
+    <label>專注分鐘數 <input id="focus-minutes" type="number" min="1" max="120" step="1" value="25" required></label>
+    <label>休息分鐘數 <input id="break-minutes" type="number" min="1" max="120" step="1" value="5" required></label>
+    <button type="submit">套用時間</button>
+  </form>
+</main>
+<script>
+const time = document.querySelector('#time');
+const hourglass = document.querySelector('#hourglass-glass');
+const progress = document.querySelector('#progress');
+const toggle = document.querySelector('#toggle');
+const status = document.querySelector('#status');
+const focusButton = document.querySelector('#focus');
+const breakButton = document.querySelector('#break');
+
+let mode = 'focus';
+const focusMinutes = document.querySelector('#focus-minutes');
+const breakMinutes = document.querySelector('#break-minutes');
+const minutesByMode = { focus: 25, break: 5 };
+let duration = minutesByMode[mode] * 60_000;
+let remaining = duration;
+let deadline = 0;
+let interval = null;
+
+function render() {
+  const seconds = Math.ceil(remaining / 1000);
+  const minutesText = String(Math.floor(seconds / 60)).padStart(2, '0');
+  const secondsText = String(seconds % 60).padStart(2, '0');
+  const display = minutesText + ':' + secondsText;
+  time.textContent = display;
+  const elapsedRatio = 1 - remaining / duration;
+  progress.value = elapsedRatio;
+  hourglass.style.setProperty('--sand-progress', `${elapsedRatio * 100}%`);
+  document.title = display + ' · 番茄鐘';
+}
+
+function stop() {
+  clearInterval(interval);
+  interval = null;
+  toggle.textContent = '開始';
+}
+
+function tick() {
+  remaining = Math.max(0, deadline - Date.now());
+  render();
+  if (remaining === 0) {
+    stop();
+    status.textContent = mode === 'focus' ? '專注結束，可以休息了。' : '休息結束，可以開始專注了。';
+  }
+}
+
+function selectMode(nextMode) {
+  stop();
+  deadline = 0;
+  mode = nextMode;
+  duration = minutesByMode[mode] * 60_000;
+  remaining = duration;
+  focusButton.setAttribute('aria-pressed', String(mode === 'focus'));
+  breakButton.setAttribute('aria-pressed', String(mode === 'break'));
+  status.textContent = mode === 'focus' ? '準備專注' : '準備休息';
+  render();
+}
+
+document.querySelector('#time-settings').addEventListener('submit', (event) => {
+  event.preventDefault();
+  minutesByMode.focus = focusMinutes.valueAsNumber;
+  minutesByMode.break = breakMinutes.valueAsNumber;
+  focusButton.textContent = '專注 ' + minutesByMode.focus + ' 分鐘';
+  breakButton.textContent = '休息 ' + minutesByMode.break + ' 分鐘';
+  if (deadline === 0) {
+    selectMode(mode);
+  }
+});
+
+focusButton.addEventListener('click', () => { if (mode !== 'focus') selectMode('focus'); });
+breakButton.addEventListener('click', () => { if (mode !== 'break') selectMode('break'); });
+document.querySelector('#reset').addEventListener('click', () => selectMode(mode));
+toggle.addEventListener('click', () => {
+  if (interval !== null) {
+    tick();
+    if (remaining === 0) return;
+    stop();
+    toggle.textContent = '繼續';
+    status.textContent = '已暫停';
+    return;
+  }
+  if (remaining === 0) {
+    duration = minutesByMode[mode] * 60_000;
+    remaining = duration;
+  }
+  deadline = Date.now() + remaining;
+  interval = setInterval(tick, 200);
+  toggle.textContent = '暫停';
+  status.textContent = mode === 'focus' ? '專注中' : '休息中';
+  tick();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && interval !== null) tick();
+});
+render();
+</script>
+</html>
+
